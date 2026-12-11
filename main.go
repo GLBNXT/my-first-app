@@ -50,10 +50,14 @@ var releases = map[string]release{
 		"The page is purple by default.",
 		"New: Platform services. Test the connection to the Model Hub, to your own database and to your own storage.",
 	}},
+	"1.2.1": {Color: "purple", Notes: []string{
+		"The page is purple by default.",
+		"Your application's name, organisation and address now come from the platform, so they also show on your own domain.",
+	}},
 }
 
 // versions are the published versions, oldest first.
-var versions = []string{"1.0.0", "1.1.0", "1.2.0"}
+var versions = []string{"1.0.0", "1.1.0", "1.2.0", "1.2.1"}
 
 func currentRelease() release {
 	if r, ok := releases[version]; ok {
@@ -183,28 +187,71 @@ type info struct {
 
 var startedAt = time.Now().UTC()
 
-func handleInfo(cfg settings, svc services) http.HandlerFunc {
+// identity is who this application is: its name, its organisation and the
+// address people use for it.
+type identity struct {
+	Application  string
+	Organisation string
+	Address      string
+}
+
+// platformIdentity reads what My Apps tells every application: GLBNXT_APP,
+// GLBNXT_ORGANISATION and GLBNXT_URL (the customer's own domain when the
+// application has one, else its GLBNXT address). Empty where a variable is
+// not set, for instance when running locally.
+func platformIdentity(getenv func(string) string) identity {
+	return identity{
+		Application:  strings.TrimSpace(getenv("GLBNXT_APP")),
+		Organisation: strings.TrimSpace(getenv("GLBNXT_ORGANISATION")),
+		Address:      strings.TrimRight(strings.TrimSpace(getenv("GLBNXT_URL")), "/"),
+	}
+}
+
+// requestIdentity is the fallback without those variables: the address the
+// request came in on. A GLBNXT address reads <application>.<organisation>.<domain>;
+// on any other name the two stay empty.
+func requestIdentity(r *http.Request) identity {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	id := identity{Address: scheme + "://" + r.Host}
+	if labels := strings.Split(host, "."); len(labels) >= 4 {
+		id.Application, id.Organisation = labels[0], labels[1]
+	}
+	return id
+}
+
+// resolveIdentity takes each field from the platform when it is set, and
+// from the request otherwise.
+func resolveIdentity(platform identity, r *http.Request) identity {
+	id := requestIdentity(r)
+	if platform.Application != "" {
+		id.Application = platform.Application
+	}
+	if platform.Organisation != "" {
+		id.Organisation = platform.Organisation
+	}
+	if platform.Address != "" {
+		id.Address = platform.Address
+	}
+	return id
+}
+
+func handleInfo(cfg settings, svc services, platform identity) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		scheme := "http"
-		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-			scheme = "https"
-		}
-		// My Apps addresses read <application>.<organisation>.<domain>.
-		var application, organisation string
-		if labels := strings.Split(host, "."); len(labels) >= 4 {
-			application, organisation = labels[0], labels[1]
-		}
+		id := resolveIdentity(platform, r)
 		writeJSON(w, http.StatusOK, info{
 			Version:      version,
 			Notes:        currentRelease().Notes,
 			Versions:     versions,
-			Address:      scheme + "://" + r.Host,
-			Application:  application,
-			Organisation: organisation,
+			Address:      id.Address,
+			Application:  id.Application,
+			Organisation: id.Organisation,
 			StartedAt:    startedAt,
 			Settings:     cfg,
 			Services:     svc,
@@ -302,7 +349,7 @@ func main() {
 	mux.Handle("GET /", http.FileServerFS(web))
 	svc := readServices()
 	tests := &limiter{tokens: 10, last: time.Now()}
-	mux.HandleFunc("GET /api/info", handleInfo(cfg, svc))
+	mux.HandleFunc("GET /api/info", handleInfo(cfg, svc, platformIdentity(os.Getenv)))
 	mux.HandleFunc("POST /api/log", handleLog(logger))
 	mux.HandleFunc("POST /api/services/modelhub/test", handleTest(logger, tests, testModelHub))
 	mux.HandleFunc("POST /api/services/database/test", handleTest(logger, tests, testDatabase))
