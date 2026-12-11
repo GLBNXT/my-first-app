@@ -11,7 +11,7 @@ versions so an update is visible.
 | --- | --- |
 | Application name | `hello` (address: `hello.<organisation>.glbnxt.com`) |
 | Image repository | `ghcr.io/glbnxt/my-first-app` |
-| Tag | `1.0.0` (then update to `1.1.0` and `1.2.0`) |
+| Tag | `1.0.0` (then update to `1.1.0`, `1.2.0` and `1.2.1`) |
 | Container port | `8080` |
 | Logo | `https://raw.githubusercontent.com/GLBNXT/my-first-app/main/logo.png` |
 
@@ -51,7 +51,11 @@ certificate, because the platform gives it none to check against.
 
 - `GET /` serves the page (embedded in the binary, no external requests).
 - `GET /api/info` returns version, address, settings and which platform
-  services are connected.
+  services are connected. The application name, organisation and address come
+  from `GLBNXT_APP`, `GLBNXT_ORGANISATION` and `GLBNXT_URL`, which My Apps sets
+  for every application (`GLBNXT_URL` is the customer's own domain when the
+  application has one). Without them, as when running locally, they are read
+  from the address the page was opened on.
 - `POST /api/services/modelhub/test` and `POST /api/services/database/test`
   run the tests above. Rate-limited together, 10 seconds max per test.
 - `POST /api/log` writes `{"msg":"Message from the demo page","message":"..."}`
@@ -87,7 +91,13 @@ To try the database test locally, start a Postgres with TLS and pass the five
 `GLBNXT_DATABASE_*` settings with `-e`.
 
 Open <http://hello.acme.localtest.me:8080> to see the application and
-organisation names filled in (they are read from the address).
+organisation names filled in (they are read from the address), or pass what
+My Apps would set:
+
+```bash
+docker run --rm -p 8080:8080 -e GLBNXT_APP=hello -e GLBNXT_ORGANISATION=acme \
+  -e GLBNXT_URL=https://hello.example.eu my-first-app:1.2.1
+```
 
 Confetti: [canvas-confetti](https://github.com/catdad/canvas-confetti) 1.9.4,
 vendored in `web/` (ISC licence, `web/confetti.LICENSE`).
